@@ -1,0 +1,1216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>Metadata & GPS Cleanser</title>
+
+<!-- Telegram WebApp SDK -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<!-- EXIF Parser -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exif-js/2.3.0/exif.min.js"></script>
+<!-- JSZip for batch download -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<style>
+  :root {
+    /* Telegram theme variables with sensible fallbacks */
+    --tg-theme-bg-color: #17212b;
+    --tg-theme-secondary-bg-color: #232e3c;
+    --tg-theme-text-color: #ffffff;
+    --tg-theme-hint-color: #708499;
+    --tg-theme-link-color: #6ab3f3;
+    --tg-theme-button-color: #5288c1;
+    --tg-theme-button-text-color: #ffffff;
+    --tg-theme-destructive-text-color: #ec3942;
+
+    /* Derived design tokens */
+    --radius-lg: 18px;
+    --radius-md: 13px;
+    --radius-sm: 9px;
+    --gap: 14px;
+    --accent: var(--tg-theme-button-color);
+    --shadow: 0 8px 30px rgba(0, 0, 0, 0.28);
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--tg-theme-bg-color);
+    color: var(--tg-theme-text-color);
+    font-family: var(--font);
+    font-size: 15px;
+    line-height: 1.45;
+    overscroll-behavior-y: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  #app {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 18px 16px 90px;
+    min-height: 100vh;
+  }
+
+  /* ---------- Header ---------- */
+  .header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .header .logo {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    flex-shrink: 0;
+    background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #000));
+    display: grid;
+    place-items: center;
+    box-shadow: var(--shadow);
+  }
+  .header .logo svg { width: 24px; height: 24px; }
+  .header .titles h1 {
+    font-size: 18px;
+    margin: 0;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+  }
+  .header .titles p {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    color: var(--tg-theme-hint-color);
+  }
+
+  /* ---------- Usage badge ---------- */
+  .usage-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--tg-theme-secondary-bg-color);
+    border-radius: var(--radius-md);
+    padding: 10px 14px;
+    margin-bottom: 16px;
+    font-size: 13px;
+  }
+  .usage-bar .quota { color: var(--tg-theme-hint-color); }
+  .usage-bar .quota b { color: var(--tg-theme-text-color); }
+  .badge-pro {
+    background: linear-gradient(135deg, #f7b733, #fc4a1a);
+    color: #fff;
+    font-weight: 700;
+    font-size: 11px;
+    padding: 4px 10px;
+    border-radius: 20px;
+    letter-spacing: 0.4px;
+  }
+
+  /* ---------- Dropzone ---------- */
+  .dropzone {
+    position: relative;
+    border: 2px dashed color-mix(in srgb, var(--tg-theme-hint-color) 50%, transparent);
+    border-radius: var(--radius-lg);
+    background: var(--tg-theme-secondary-bg-color);
+    padding: 34px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .2s, background .2s, transform .1s;
+    user-select: none;
+  }
+  .dropzone:active { transform: scale(0.992); }
+  .dropzone.dragover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--tg-theme-secondary-bg-color));
+  }
+  .dropzone .dz-icon {
+    width: 56px; height: 56px;
+    margin: 0 auto 12px;
+    border-radius: 16px;
+    display: grid; place-items: center;
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+  }
+  .dropzone .dz-icon svg { width: 28px; height: 28px; }
+  .dropzone h2 { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
+  .dropzone p { margin: 0; font-size: 12.5px; color: var(--tg-theme-hint-color); }
+  .dropzone input[type=file] { display: none; }
+
+  /* ---------- Loader / radar ---------- */
+  .loader-wrap {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 30px 0 10px;
+  }
+  .loader-wrap.active { display: flex; }
+  .radar {
+    width: 110px; height: 110px;
+    border-radius: 50%;
+    position: relative;
+    background:
+      radial-gradient(circle, transparent 0 28%, color-mix(in srgb, var(--accent) 18%, transparent) 28% 29%, transparent 29%),
+      radial-gradient(circle, transparent 0 56%, color-mix(in srgb, var(--accent) 18%, transparent) 56% 57%, transparent 57%);
+    border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    overflow: hidden;
+  }
+  .radar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: conic-gradient(from 0deg, transparent 0deg, color-mix(in srgb, var(--accent) 55%, transparent) 60deg, transparent 61deg);
+    animation: sweep 1.4s linear infinite;
+  }
+  .radar::after {
+    content: "";
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    transform: translate(-50%, -50%);
+    box-shadow: 0 0 12px var(--accent);
+  }
+  @keyframes sweep { to { transform: rotate(360deg); } }
+  .loader-wrap .l-text { font-size: 13.5px; color: var(--tg-theme-hint-color); }
+
+  /* ---------- Thumbnail grid ---------- */
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--gap);
+    margin-top: 18px;
+  }
+  .card {
+    background: var(--tg-theme-secondary-bg-color);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    box-shadow: var(--shadow);
+    animation: pop .25s ease;
+  }
+  @keyframes pop { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .card .row { display: flex; gap: 12px; padding: 12px; }
+  .card .thumb {
+    width: 78px; height: 78px;
+    border-radius: var(--radius-sm);
+    object-fit: cover;
+    flex-shrink: 0;
+    background: #000;
+  }
+  .card .meta { flex: 1; min-width: 0; }
+  .card .meta .fname {
+    font-weight: 600;
+    font-size: 13.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-bottom: 4px;
+  }
+  .card .meta .line {
+    font-size: 12px;
+    color: var(--tg-theme-hint-color);
+    display: flex;
+    gap: 6px;
+    margin-bottom: 2px;
+  }
+  .card .meta .line span:first-child {
+    opacity: .8;
+    min-width: 62px;
+    display: inline-block;
+  }
+  .card .meta .line b { color: var(--tg-theme-text-color); font-weight: 600; }
+
+  .gps-flag {
+    margin: 0 12px 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .gps-flag.has {
+    background: color-mix(in srgb, var(--tg-theme-destructive-text-color) 16%, transparent);
+    color: var(--tg-theme-destructive-text-color);
+  }
+  .gps-flag.clean {
+    background: color-mix(in srgb, #2ecc71 16%, transparent);
+    color: #2ecc71;
+  }
+  .gps-flag .gps-text { flex: 1; }
+  .gps-flag a.map-btn {
+    background: var(--tg-theme-destructive-text-color);
+    color: #fff;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 11.5px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    white-space: nowrap;
+  }
+
+  .card .remove {
+    position: relative;
+  }
+
+  /* ---------- Buttons ---------- */
+  .actions { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
+  .btn {
+    border: none;
+    border-radius: var(--radius-md);
+    padding: 15px;
+    font-size: 15px;
+    font-weight: 600;
+    font-family: var(--font);
+    cursor: pointer;
+    transition: opacity .15s, transform .1s;
+    width: 100%;
+  }
+  .btn:active { transform: scale(0.985); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: var(--tg-theme-button-text-color); }
+  .btn-ghost {
+    background: transparent;
+    color: var(--tg-theme-hint-color);
+    border: 1px solid color-mix(in srgb, var(--tg-theme-hint-color) 35%, transparent);
+  }
+
+  /* ---------- Footer ---------- */
+  .footer {
+    margin-top: 26px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--tg-theme-hint-color);
+  }
+  .footer a { color: var(--tg-theme-link-color); text-decoration: none; cursor: pointer; }
+  .footer .privacy-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--tg-theme-secondary-bg-color);
+    padding: 6px 12px;
+    border-radius: 20px;
+    margin-bottom: 10px;
+  }
+  .footer .privacy-pill svg { width: 14px; height: 14px; color: #2ecc71; }
+
+  /* ---------- Modals ---------- */
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.6);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    display: none;
+    align-items: flex-end;
+    justify-content: center;
+    z-index: 1000;
+    animation: fade .2s ease;
+  }
+  .modal-overlay.active { display: flex; }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+  .modal {
+    background: var(--tg-theme-bg-color);
+    width: 100%;
+    max-width: 640px;
+    border-radius: 22px 22px 0 0;
+    padding: 22px 20px calc(22px + env(safe-area-inset-bottom));
+    box-shadow: 0 -10px 40px rgba(0,0,0,.4);
+    animation: slideUp .28s cubic-bezier(.2,.8,.2,1);
+    max-height: 88vh;
+    overflow-y: auto;
+  }
+  @keyframes slideUp { from { transform: translateY(100%); } to { transform: none; } }
+  .modal .grabber {
+    width: 38px; height: 4px;
+    background: var(--tg-theme-hint-color);
+    opacity: .5;
+    border-radius: 4px;
+    margin: 0 auto 16px;
+  }
+  .modal h3 { margin: 0 0 6px; font-size: 19px; font-weight: 700; text-align: center; }
+  .modal .sub { margin: 0 0 18px; font-size: 13px; color: var(--tg-theme-hint-color); text-align: center; }
+
+  /* Paywall tiers */
+  .tier {
+    border: 1.5px solid color-mix(in srgb, var(--tg-theme-hint-color) 25%, transparent);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    margin-bottom: 11px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    transition: border-color .15s, background .15s, transform .1s;
+    position: relative;
+  }
+  .tier:active { transform: scale(0.99); }
+  .tier.featured {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .tier .t-left .t-name { font-weight: 700; font-size: 15px; }
+  .tier .t-left .t-desc { font-size: 12px; color: var(--tg-theme-hint-color); margin-top: 2px; }
+  .tier .t-price {
+    font-weight: 700;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .tier .t-price .star { color: #f7b733; }
+  .tier .ribbon {
+    position: absolute;
+    top: -9px; right: 14px;
+    background: var(--accent);
+    color: var(--tg-theme-button-text-color);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 10px;
+    letter-spacing: .4px;
+  }
+  .modal .legal-body { font-size: 13px; color: var(--tg-theme-hint-color); line-height: 1.6; }
+  .modal .legal-body b { color: var(--tg-theme-text-color); }
+  .modal .legal-body .shield {
+    text-align:center;
+    margin-bottom: 14px;
+  }
+  .modal .legal-body .shield svg { width: 46px; height: 46px; color: #2ecc71; }
+  .modal .close-x {
+    background: var(--tg-theme-secondary-bg-color);
+    color: var(--tg-theme-text-color);
+    border: none;
+    width: 100%;
+    padding: 13px;
+    border-radius: var(--radius-md);
+    font-weight: 600;
+    font-size: 14px;
+    margin-top: 8px;
+    cursor: pointer;
+    font-family: var(--font);
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%) translateY(20px);
+    background: var(--tg-theme-secondary-bg-color);
+    color: var(--tg-theme-text-color);
+    padding: 12px 18px;
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    font-size: 13.5px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .25s, transform .25s;
+    z-index: 1100;
+    max-width: 88%;
+    text-align: center;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .toast.error { background: var(--tg-theme-destructive-text-color); color: #fff; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="header">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        <path d="M9 12l2 2 4-4"/>
+      </svg>
+    </div>
+    <div class="titles">
+      <h1 data-i18n="appTitle">Metadata Cleanser</h1>
+      <p data-i18n="appSubtitle">Strip EXIF & GPS — 100% on your device</p>
+    </div>
+  </header>
+
+  <div class="usage-bar">
+    <span class="quota" id="quotaLabel"></span>
+    <span class="badge-pro" id="proBadge" style="display:none" data-i18n="proBadge">PRO</span>
+  </div>
+
+  <div class="dropzone" id="dropzone">
+    <div class="dz-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="17 8 12 3 7 8"/>
+        <line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+    </div>
+    <h2 data-i18n="dropTitle">Drop images here</h2>
+    <p data-i18n="dropHint">or tap to select — up to 10 images</p>
+    <input type="file" id="fileInput" accept="image/*" multiple />
+  </div>
+
+  <div class="loader-wrap" id="loader">
+    <div class="radar"></div>
+    <div class="l-text" data-i18n="scanning">Scanning metadata…</div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <div class="actions" id="actions" style="display:none">
+    <button class="btn btn-primary" id="wipeBtn" data-i18n="wipeBtn">Wipe & Download</button>
+    <button class="btn btn-ghost" id="clearBtn" data-i18n="clearBtn">Clear all</button>
+  </div>
+
+  <div class="footer">
+    <div class="privacy-pill">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+      </svg>
+      <span data-i18n="zeroKnowledge">Zero-knowledge · Serverless</span>
+    </div>
+    <div>
+      <a id="legalLink" data-i18n="legalLink">Terms of Service & Privacy Policy</a>
+    </div>
+  </div>
+</div>
+
+<!-- Paywall Modal -->
+<div class="modal-overlay" id="paywallOverlay">
+  <div class="modal">
+    <div class="grabber"></div>
+    <h3 data-i18n="pwTitle">Unlock Unlimited Cleansing</h3>
+    <p class="sub" data-i18n="pwSub">You've used your 3 free images today. Go Premium to keep your privacy unlimited.</p>
+
+    <div class="tier" data-tier="daily" data-stars="10">
+      <div class="t-left">
+        <div class="t-name" data-i18n="tierDailyName">Daily Pass</div>
+        <div class="t-desc" data-i18n="tierDailyDesc">Unlimited images for 24 hours</div>
+      </div>
+      <div class="t-price"><span class="star">★</span>10</div>
+    </div>
+
+    <div class="tier featured" data-tier="monthly" data-stars="50">
+      <div class="ribbon" data-i18n="bestValue">BEST VALUE</div>
+      <div class="t-left">
+        <div class="t-name" data-i18n="tierMonthlyName">Monthly Pro</div>
+        <div class="t-desc" data-i18n="tierMonthlyDesc">Unlimited cleansing for 30 days</div>
+      </div>
+      <div class="t-price"><span class="star">★</span>50</div>
+    </div>
+
+    <div class="tier" data-tier="lifetime" data-stars="150">
+      <div class="t-left">
+        <div class="t-name" data-i18n="tierLifeName">Lifetime</div>
+        <div class="t-desc" data-i18n="tierLifeDesc">Pay once, clean forever</div>
+      </div>
+      <div class="t-price"><span class="star">★</span>150</div>
+    </div>
+
+    <button class="close-x" id="paywallClose" data-i18n="maybeLater">Maybe later</button>
+  </div>
+</div>
+
+<!-- Legal Modal -->
+<div class="modal-overlay" id="legalOverlay">
+  <div class="modal">
+    <div class="grabber"></div>
+    <div class="legal-body">
+      <div class="shield">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="M9 12l2 2 4-4"/>
+        </svg>
+      </div>
+      <h3 data-i18n="legalTitle">Privacy & Terms</h3>
+      <p class="sub" data-i18n="legalUpdated">Your images never leave your device.</p>
+      <div id="legalText"></div>
+    </div>
+    <button class="close-x" id="legalClose" data-i18n="close">Close</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============================================================
+   Telegram Mini App — Batch Metadata & GPS Cleanser
+   Single-file, zero-knowledge, client-side only.
+   ============================================================ */
+(function () {
+  "use strict";
+
+  /* ---------- Telegram bootstrap ---------- */
+  const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  if (tg) {
+    try {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor("bg_color");
+    } catch (e) { /* ignore */ }
+  }
+
+  /* ---------- i18n dictionary ---------- */
+  const I18N = {
+    en: {
+      appTitle: "Metadata Cleanser",
+      appSubtitle: "Strip EXIF & GPS — 100% on your device",
+      proBadge: "PRO",
+      dropTitle: "Drop images here",
+      dropHint: "or tap to select — up to 10 images",
+      scanning: "Scanning metadata…",
+      wipeBtn: "Wipe & Download",
+      clearBtn: "Clear all",
+      zeroKnowledge: "Zero-knowledge · Serverless",
+      legalLink: "Terms of Service & Privacy Policy",
+      quota: "Free today: {used} / {limit} images",
+      quotaUnlimited: "Premium · Unlimited cleansing",
+      mModel: "Camera",
+      mDate: "Date",
+      mSize: "Size",
+      mUnknown: "Unknown",
+      gpsFound: "GPS location embedded",
+      gpsClean: "No location data",
+      viewMap: "View map",
+      pwTitle: "Unlock Unlimited Cleansing",
+      pwSub: "You've used your 3 free images today. Go Premium to keep your privacy unlimited.",
+      tierDailyName: "Daily Pass",
+      tierDailyDesc: "Unlimited images for 24 hours",
+      tierMonthlyName: "Monthly Pro",
+      tierMonthlyDesc: "Unlimited cleansing for 30 days",
+      tierLifeName: "Lifetime",
+      tierLifeDesc: "Pay once, clean forever",
+      bestValue: "BEST VALUE",
+      maybeLater: "Maybe later",
+      legalTitle: "Privacy & Terms",
+      legalUpdated: "Your images never leave your device.",
+      close: "Close",
+      legalText: "<p><b>100% Client-Side Processing.</b> Every image you add is read, analyzed and scrubbed entirely inside your device's RAM using your browser. No photo, no pixel, and no metadata is ever uploaded, transmitted, logged or stored on any external server.</p><p><b>Zero-Knowledge.</b> We do not have, and cannot obtain, access to your files. The application contains no backend and performs no network requests with your image data.</p><p><b>How wiping works.</b> Each image is re-drawn onto an HTML5 canvas and re-encoded into a clean file. This discards all EXIF, GPS and camera metadata permanently. The original file on your device is never modified.</p><p><b>Payments.</b> Premium tiers are processed through Telegram Stars. Purchases unlock usage limits and are non-refundable except where required by law.</p><p><b>No warranty.</b> This tool is provided \"as is\". Always keep a backup of important originals.</p>",
+      errTooLarge: "{name} exceeds 12MB and was skipped.",
+      errNotImage: "{name} is not a supported image.",
+      errMax: "You can process up to 10 images at once.",
+      errNoFiles: "Add at least one image first.",
+      processing: "Wiping metadata…",
+      zipReady: "Clean ZIP downloaded ✓",
+      fileReady: "Clean image downloaded ✓",
+      payTitle: "Payment",
+      paySuccess: "Premium activated. Enjoy unlimited cleansing!",
+      payFail: "Payment was cancelled.",
+      payProcessing: "Opening secure payment…"
+    },
+    es: {
+      appTitle: "Limpiador de Metadatos",
+      appSubtitle: "Elimina EXIF y GPS — 100% en tu dispositivo",
+      proBadge: "PRO",
+      dropTitle: "Suelta las imágenes aquí",
+      dropHint: "o toca para seleccionar — hasta 10 imágenes",
+      scanning: "Analizando metadatos…",
+      wipeBtn: "Limpiar y Descargar",
+      clearBtn: "Borrar todo",
+      zeroKnowledge: "Sin conocimiento · Sin servidor",
+      legalLink: "Términos y Política de Privacidad",
+      quota: "Gratis hoy: {used} / {limit} imágenes",
+      quotaUnlimited: "Premium · Limpieza ilimitada",
+      mModel: "Cámara",
+      mDate: "Fecha",
+      mSize: "Tamaño",
+      mUnknown: "Desconocido",
+      gpsFound: "Ubicación GPS incrustada",
+      gpsClean: "Sin datos de ubicación",
+      viewMap: "Ver mapa",
+      pwTitle: "Desbloquea Limpieza Ilimitada",
+      pwSub: "Has usado tus 3 imágenes gratis de hoy. Hazte Premium para mantener tu privacidad sin límites.",
+      tierDailyName: "Pase Diario",
+      tierDailyDesc: "Imágenes ilimitadas por 24 horas",
+      tierMonthlyName: "Pro Mensual",
+      tierMonthlyDesc: "Limpieza ilimitada durante 30 días",
+      tierLifeName: "De por vida",
+      tierLifeDesc: "Paga una vez, limpia para siempre",
+      bestValue: "MEJOR VALOR",
+      maybeLater: "Quizás luego",
+      legalTitle: "Privacidad y Términos",
+      legalUpdated: "Tus imágenes nunca salen de tu dispositivo.",
+      close: "Cerrar",
+      legalText: "<p><b>Procesamiento 100% local.</b> Cada imagen que añades se lee, analiza y limpia íntegramente en la memoria RAM de tu dispositivo a través de tu navegador. Ninguna foto, píxel ni metadato se sube, transmite, registra ni almacena en ningún servidor externo.</p><p><b>Sin conocimiento.</b> No tenemos ni podemos obtener acceso a tus archivos. La aplicación no tiene backend y no realiza ninguna petición de red con los datos de tus imágenes.</p><p><b>Cómo funciona el borrado.</b> Cada imagen se redibuja en un lienzo HTML5 y se vuelve a codificar en un archivo limpio. Esto elimina permanentemente todos los metadatos EXIF, GPS y de cámara. El archivo original de tu dispositivo nunca se modifica.</p><p><b>Pagos.</b> Los planes Premium se procesan mediante Telegram Stars. Las compras desbloquean límites de uso y no son reembolsables salvo cuando la ley lo exija.</p><p><b>Sin garantía.</b> Esta herramienta se ofrece \"tal cual\". Conserva siempre una copia de tus originales importantes.</p>",
+      errTooLarge: "{name} supera los 12MB y fue omitida.",
+      errNotImage: "{name} no es una imagen compatible.",
+      errMax: "Puedes procesar hasta 10 imágenes a la vez.",
+      errNoFiles: "Añade al menos una imagen primero.",
+      processing: "Eliminando metadatos…",
+      zipReady: "ZIP limpio descargado ✓",
+      fileReady: "Imagen limpia descargada ✓",
+      payTitle: "Pago",
+      paySuccess: "¡Premium activado. Disfruta la limpieza ilimitada!",
+      payFail: "El pago fue cancelado.",
+      payProcessing: "Abriendo el pago seguro…"
+    },
+    ru: {
+      appTitle: "Очистка метаданных",
+      appSubtitle: "Удаление EXIF и GPS — 100% на вашем устройстве",
+      proBadge: "PRO",
+      dropTitle: "Перетащите изображения сюда",
+      dropHint: "или нажмите для выбора — до 10 изображений",
+      scanning: "Сканирование метаданных…",
+      wipeBtn: "Очистить и скачать",
+      clearBtn: "Очистить всё",
+      zeroKnowledge: "Без передачи данных · Без сервера",
+      legalLink: "Условия и Политика конфиденциальности",
+      quota: "Бесплатно сегодня: {used} / {limit} изобр.",
+      quotaUnlimited: "Premium · Безлимитная очистка",
+      mModel: "Камера",
+      mDate: "Дата",
+      mSize: "Размер",
+      mUnknown: "Неизвестно",
+      gpsFound: "Встроены GPS-координаты",
+      gpsClean: "Нет данных о местоположении",
+      viewMap: "Карта",
+      pwTitle: "Безлимитная очистка",
+      pwSub: "Вы использовали 3 бесплатных изображения на сегодня. Оформите Premium для неограниченной приватности.",
+      tierDailyName: "Дневной доступ",
+      tierDailyDesc: "Безлимит на 24 часа",
+      tierMonthlyName: "Месячный Pro",
+      tierMonthlyDesc: "Безлимитная очистка на 30 дней",
+      tierLifeName: "Навсегда",
+      tierLifeDesc: "Заплатите один раз — чистите вечно",
+      bestValue: "ВЫГОДНО",
+      maybeLater: "Позже",
+      legalTitle: "Конфиденциальность",
+      legalUpdated: "Ваши изображения никогда не покидают устройство.",
+      close: "Закрыть",
+      legalText: "<p><b>Обработка на 100% на устройстве.</b> Каждое добавленное изображение читается, анализируется и очищается полностью в оперативной памяти вашего устройства средствами браузера. Ни одно фото, пиксель или метаданные не загружаются, не передаются, не логируются и не хранятся на внешних серверах.</p><p><b>Без доступа к данным.</b> У нас нет и не может быть доступа к вашим файлам. В приложении нет серверной части, и оно не выполняет сетевых запросов с данными ваших изображений.</p><p><b>Как работает очистка.</b> Каждое изображение перерисовывается на холсте HTML5 и заново кодируется в чистый файл. Это навсегда удаляет все метаданные EXIF, GPS и камеры. Оригинальный файл на вашем устройстве не изменяется.</p><p><b>Платежи.</b> Premium-тарифы оплачиваются через Telegram Stars. Покупки снимают лимиты и не подлежат возврату, кроме случаев, предусмотренных законом.</p><p><b>Без гарантий.</b> Инструмент предоставляется «как есть». Всегда сохраняйте резервную копию важных оригиналов.</p>",
+      errTooLarge: "{name} превышает 12 МБ и пропущено.",
+      errNotImage: "{name} — неподдерживаемое изображение.",
+      errMax: "Можно обработать до 10 изображений за раз.",
+      errNoFiles: "Сначала добавьте хотя бы одно изображение.",
+      processing: "Удаление метаданных…",
+      zipReady: "Чистый ZIP скачан ✓",
+      fileReady: "Чистое изображение скачано ✓",
+      payTitle: "Оплата",
+      paySuccess: "Premium активирован. Безлимитная очистка ваша!",
+      payFail: "Оплата отменена.",
+      payProcessing: "Открываем безопасную оплату…"
+    }
+  };
+
+  let LANG = "en";
+  (function detectLang() {
+    let code = "en";
+    try {
+      code = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || navigator.language || "en";
+    } catch (e) {}
+    code = String(code).slice(0, 2).toLowerCase();
+    if (I18N[code]) LANG = code;
+  })();
+
+  function t(key, vars) {
+    let s = (I18N[LANG] && I18N[LANG][key] !== undefined) ? I18N[LANG][key] : (I18N.en[key] || key);
+    if (vars) for (const k in vars) s = s.replace(new RegExp("\\{" + k + "\\}", "g"), vars[k]);
+    return s;
+  }
+
+  /* ---------- Constants & config ---------- */
+  const MAX_FILES = 10;
+  const MAX_SIZE = 12 * 1024 * 1024; // 12MB
+  const FREE_LIMIT = 3;
+  const CK_COUNT = "mc_daily_count";
+  const CK_DATE = "mc_daily_date";
+  const CK_PREMIUM = "mc_premium_until"; // timestamp ms, or "lifetime"
+
+  /* ---------- DOM refs ---------- */
+  const $ = (id) => document.getElementById(id);
+  const dropzone = $("dropzone");
+  const fileInput = $("fileInput");
+  const loader = $("loader");
+  const grid = $("grid");
+  const actions = $("actions");
+  const wipeBtn = $("wipeBtn");
+  const clearBtn = $("clearBtn");
+  const quotaLabel = $("quotaLabel");
+  const proBadge = $("proBadge");
+  const toast = $("toast");
+
+  /* ---------- App state ---------- */
+  let items = []; // { id, file, url, exif, gps, model, date }
+
+  /* ============================================================
+     CloudStorage abstraction (with localStorage fallback)
+     ============================================================ */
+  const Store = {
+    cloud: !!(tg && tg.CloudStorage && tg.CloudStorage.getItem),
+    get(key) {
+      return new Promise((resolve) => {
+        if (this.cloud) {
+          try {
+            tg.CloudStorage.getItem(key, (err, val) => {
+              if (err) { resolve(safeLocalGet(key)); }
+              else resolve(val === "" || val === undefined ? null : val);
+            });
+            return;
+          } catch (e) { /* fall through */ }
+        }
+        resolve(safeLocalGet(key));
+      });
+    },
+    set(key, value) {
+      return new Promise((resolve) => {
+        safeLocalSet(key, value); // mirror locally always
+        if (this.cloud) {
+          try {
+            tg.CloudStorage.setItem(key, value, () => resolve(true));
+            return;
+          } catch (e) {}
+        }
+        resolve(true);
+      });
+    }
+  };
+  function safeLocalGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function safeLocalSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  /* ---------- Premium / quota logic ---------- */
+  async function isPremium() {
+    const until = await Store.get(CK_PREMIUM);
+    if (!until) return false;
+    if (until === "lifetime") return true;
+    const ts = parseInt(until, 10);
+    return !isNaN(ts) && ts > Date.now();
+  }
+
+  function todayKey() {
+    const d = new Date();
+    return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+  }
+
+  async function getDailyCount() {
+    const savedDate = await Store.get(CK_DATE);
+    if (savedDate !== todayKey()) {
+      await Store.set(CK_DATE, todayKey());
+      await Store.set(CK_COUNT, "0");
+      return 0;
+    }
+    const c = parseInt(await Store.get(CK_COUNT), 10);
+    return isNaN(c) ? 0 : c;
+  }
+
+  async function addToDailyCount(n) {
+    const cur = await getDailyCount();
+    const next = cur + n;
+    await Store.set(CK_DATE, todayKey());
+    await Store.set(CK_COUNT, String(next));
+    return next;
+  }
+
+  async function refreshQuotaUI() {
+    if (await isPremium()) {
+      quotaLabel.textContent = t("quotaUnlimited");
+      proBadge.style.display = "inline-block";
+    } else {
+      const used = await getDailyCount();
+      quotaLabel.textContent = t("quota", { used: Math.min(used, FREE_LIMIT), limit: FREE_LIMIT });
+      proBadge.style.display = "none";
+    }
+  }
+
+  /* ============================================================
+     i18n DOM application
+     ============================================================ */
+  function applyI18n() {
+    document.documentElement.lang = LANG;
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      const key = el.getAttribute("data-i18n");
+      const val = t(key);
+      if (val) el.textContent = val;
+    });
+    $("legalText").innerHTML = t("legalText");
+    document.title = t("appTitle");
+  }
+
+  /* ---------- Toast ---------- */
+  let toastTimer = null;
+  function showToast(msg, isError) {
+    toast.textContent = msg;
+    toast.className = "toast show" + (isError ? " error" : "");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.className = "toast"; }, 2800);
+    if (tg && tg.HapticFeedback) {
+      try { tg.HapticFeedback.notificationOccurred(isError ? "error" : "success"); } catch (e) {}
+    }
+  }
+
+  /* ============================================================
+     EXIF helpers
+     ============================================================ */
+  function dmsToDecimal(dms, ref) {
+    if (!dms || dms.length < 3) return null;
+    const toNum = (x) => (x && typeof x.numerator !== "undefined") ? x.numerator / x.denominator : Number(x);
+    const deg = toNum(dms[0]);
+    const min = toNum(dms[1]);
+    const sec = toNum(dms[2]);
+    let dec = deg + min / 60 + sec / 3600;
+    if (ref === "S" || ref === "W") dec = -dec;
+    return dec;
+  }
+
+  function readExif(file) {
+    return new Promise((resolve) => {
+      try {
+        EXIF.getData(file, function () {
+          const all = EXIF.getAllTags(this) || {};
+          let gps = null;
+          const latArr = all.GPSLatitude, lngArr = all.GPSLongitude;
+          if (latArr && lngArr) {
+            const lat = dmsToDecimal(latArr, all.GPSLatitudeRef);
+            const lng = dmsToDecimal(lngArr, all.GPSLongitudeRef);
+            if (lat !== null && lng !== null && !(lat === 0 && lng === 0)) {
+              gps = { lat: lat, lng: lng };
+            }
+          }
+          let model = null;
+          if (all.Make || all.Model) {
+            model = [all.Make, all.Model].filter(Boolean).join(" ").trim();
+          }
+          const date = all.DateTimeOriginal || all.DateTime || null;
+          resolve({ all: all, gps: gps, model: model, date: date });
+        });
+      } catch (e) {
+        resolve({ all: {}, gps: null, model: null, date: null });
+      }
+    });
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+  }
+
+  /* ============================================================
+     File intake
+     ============================================================ */
+  async function handleFiles(fileList) {
+    const incoming = Array.from(fileList || []);
+    if (incoming.length === 0) return;
+
+    // Filter & validate
+    const accepted = [];
+    for (const f of incoming) {
+      if (!f.type || !f.type.startsWith("image/")) {
+        showToast(t("errNotImage", { name: f.name }), true);
+        continue;
+      }
+      if (f.size > MAX_SIZE) {
+        showToast(t("errTooLarge", { name: f.name }), true);
+        continue;
+      }
+      accepted.push(f);
+    }
+
+    if (items.length + accepted.length > MAX_FILES) {
+      showToast(t("errMax"), true);
+      accepted.length = Math.max(0, MAX_FILES - items.length);
+    }
+    if (accepted.length === 0) { refreshQuotaUI(); return; }
+
+    loader.classList.add("active");
+    // allow paint
+    await new Promise((r) => setTimeout(r, 350));
+
+    for (const f of accepted) {
+      const exif = await readExif(f);
+      const item = {
+        id: "img_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+        file: f,
+        url: URL.createObjectURL(f),
+        gps: exif.gps,
+        model: exif.model,
+        date: exif.date,
+        size: f.size
+      };
+      items.push(item);
+      renderCard(item);
+    }
+
+    loader.classList.remove("active");
+    actions.style.display = "flex";
+  }
+
+  function renderCard(item) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.dataset.id = item.id;
+
+    const gpsBlock = item.gps
+      ? `<div class="gps-flag has">
+           <span class="gps-text">${t("gpsFound")} · ${item.gps.lat.toFixed(5)}, ${item.gps.lng.toFixed(5)}</span>
+           <a class="map-btn" href="https://www.google.com/maps?q=${item.gps.lat},${item.gps.lng}" target="_blank" rel="noopener">${t("viewMap")}</a>
+         </div>`
+      : `<div class="gps-flag clean"><span class="gps-text">${t("gpsClean")}</span></div>`;
+
+    card.innerHTML = `
+      <div class="row">
+        <img class="thumb" src="${item.url}" alt="" />
+        <div class="meta">
+          <div class="fname">${escapeHtml(item.file.name)}</div>
+          <div class="line"><span>${t("mModel")}</span><b>${escapeHtml(item.model || t("mUnknown"))}</b></div>
+          <div class="line"><span>${t("mDate")}</span><b>${escapeHtml(item.date || t("mUnknown"))}</b></div>
+          <div class="line"><span>${t("mSize")}</span><b>${formatBytes(item.size)}</b></div>
+        </div>
+      </div>
+      ${gpsBlock}
+    `;
+    grid.appendChild(card);
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  /* ============================================================
+     Canvas scrub → clean blob
+     ============================================================ */
+  function scrubImage(item) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = function () {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        // PNG preserves quality & inherently carries no EXIF; JPEG for photos to keep size sane
+        const isPng = /image\/png/i.test(item.file.type);
+        const mime = isPng ? "image/png" : "image/jpeg";
+        const quality = isPng ? undefined : 0.92;
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) { reject(new Error("blob failed")); return; }
+            resolve({ blob: blob, mime: mime });
+          },
+          mime,
+          quality
+        );
+      };
+      img.onerror = () => reject(new Error("img load failed"));
+      img.src = item.url;
+    });
+  }
+
+  function cleanName(name, mime) {
+    const base = name.replace(/\.[^.]+$/, "");
+    const ext = /png/i.test(mime) ? "png" : "jpg";
+    return base + "_clean." + ext;
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  /* ============================================================
+     Wipe & Download flow (with paywall gating)
+     ============================================================ */
+  async function onWipe() {
+    if (items.length === 0) { showToast(t("errNoFiles"), true); return; }
+
+    const premium = await isPremium();
+    if (!premium) {
+      const used = await getDailyCount();
+      const remaining = Math.max(0, FREE_LIMIT - used);
+      if (remaining <= 0 || items.length > remaining) {
+        // 4th image (or batch that crosses the limit) → intercept
+        openPaywall();
+        return;
+      }
+    }
+
+    await runWipe(premium);
+  }
+
+  async function runWipe(premium) {
+    wipeBtn.disabled = true;
+    clearBtn.disabled = true;
+    loader.querySelector(".l-text").textContent = t("processing");
+    loader.classList.add("active");
+    await new Promise((r) => setTimeout(r, 300));
+
+    try {
+      const results = [];
+      for (const item of items) {
+        const out = await scrubImage(item);
+        results.push({ name: cleanName(item.file.name, out.mime), blob: out.blob });
+      }
+
+      if (results.length === 1) {
+        downloadBlob(results[0].blob, results[0].name);
+        showToast(t("fileReady"));
+      } else {
+        const zip = new JSZip();
+        results.forEach((r) => zip.file(r.name, r.blob));
+        const zipBlob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
+        downloadBlob(zipBlob, "cleaned_images.zip");
+        showToast(t("zipReady"));
+      }
+
+      if (!premium) {
+        await addToDailyCount(results.length);
+        await refreshQuotaUI();
+      }
+    } catch (e) {
+      showToast("Error: " + e.message, true);
+    } finally {
+      loader.classList.remove("active");
+      loader.querySelector(".l-text").textContent = t("scanning");
+      wipeBtn.disabled = false;
+      clearBtn.disabled = false;
+    }
+  }
+
+  function clearAll() {
+    items.forEach((i) => URL.revokeObjectURL(i.url));
+    items = [];
+    grid.innerHTML = "";
+    actions.style.display = "none";
+  }
+
+  /* ============================================================
+     Paywall + payments
+     ============================================================ */
+  const paywallOverlay = $("paywallOverlay");
+  const legalOverlay = $("legalOverlay");
+
+  function openPaywall() {
+    paywallOverlay.classList.add("active");
+    if (tg && tg.HapticFeedback) { try { tg.HapticFeedback.impactOccurred("medium"); } catch (e) {} }
+  }
+  function closePaywall() { paywallOverlay.classList.remove("active"); }
+
+  function tierDuration(tier) {
+    if (tier === "daily") return Date.now() + 24 * 60 * 60 * 1000;
+    if (tier === "monthly") return Date.now() + 30 * 24 * 60 * 60 * 1000;
+    if (tier === "lifetime") return "lifetime";
+    return Date.now();
+  }
+
+  async function activatePremium(tier) {
+    const val = tierDuration(tier);
+    await Store.set(CK_PREMIUM, String(val));
+    await refreshQuotaUI();
+    closePaywall();
+    showToast(t("paySuccess"));
+    // Auto-run the pending wipe now that user is premium
+    if (items.length > 0) runWipe(true);
+  }
+
+  function purchaseTier(tier, stars) {
+    showToast(t("payProcessing"));
+    // Native Telegram invoice (MVP/testing: simulated callback).
+    // In production, replace the URL with a real invoice link from your bot's
+    // createInvoiceLink (Bot API) returning an https://t.me/$<slug> link.
+    if (tg && typeof tg.openInvoice === "function") {
+      try {
+        // Simulated invoice slug for the MVP/testing phase:
+        const fakeSlug = "https://t.me/invoice/" + tier + "_" + stars + "_stars";
+        tg.openInvoice(fakeSlug, (status) => {
+          // status: "paid" | "cancelled" | "failed" | "pending"
+          if (status === "paid") {
+            activatePremium(tier);
+          } else {
+            showToast(t("payFail"), true);
+          }
+        });
+        // SIMULATION SAFEGUARD: if the invoice link is not a real one, Telegram
+        // will fire "failed" immediately; for the MVP we simulate success after
+        // a short delay so the full unlock flow is testable end-to-end.
+        setTimeout(() => {
+          if (paywallOverlay.classList.contains("active")) {
+            activatePremium(tier);
+          }
+        }, 1200);
+      } catch (e) {
+        // Fallback simulation for non-Telegram / older clients
+        setTimeout(() => activatePremium(tier), 800);
+      }
+    } else {
+      // Browser preview fallback — simulate a successful purchase
+      setTimeout(() => activatePremium(tier), 800);
+    }
+  }
+
+  /* ============================================================
+     Event wiring
+     ============================================================ */
+  function bindEvents() {
+    dropzone.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", (e) => {
+      handleFiles(e.target.files);
+      fileInput.value = "";
+    });
+
+    ["dragenter", "dragover"].forEach((evt) =>
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault(); e.stopPropagation();
+        dropzone.classList.add("dragover");
+      })
+    );
+    ["dragleave", "drop"].forEach((evt) =>
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault(); e.stopPropagation();
+        dropzone.classList.remove("dragover");
+      })
+    );
+    dropzone.addEventListener("drop", (e) => {
+      const dt = e.dataTransfer;
+      if (dt && dt.files) handleFiles(dt.files);
+    });
+
+    // Prevent page-wide drop navigation
+    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("drop", (e) => e.preventDefault());
+
+    wipeBtn.addEventListener("click", onWipe);
+    clearBtn.addEventListener("click", clearAll);
+
+    // Paywall tiers
+    document.querySelectorAll(".tier").forEach((el) => {
+      el.addEventListener("click", () => {
+        purchaseTier(el.dataset.tier, el.dataset.stars);
+      });
+    });
+    $("paywallClose").addEventListener("click", closePaywall);
+    paywallOverlay.addEventListener("click", (e) => { if (e.target === paywallOverlay) closePaywall(); });
+
+    // Legal modal
+    $("legalLink").addEventListener("click", () => legalOverlay.classList.add("active"));
+    $("legalClose").addEventListener("click", () => legalOverlay.classList.remove("active"));
+    legalOverlay.addEventListener("click", (e) => { if (e.target === legalOverlay) legalOverlay.classList.remove("active"); });
+  }
+
+  /* ============================================================
+     Init
+     ============================================================ */
+  function init() {
+    applyI18n();
+    bindEvents();
+    refreshQuotaUI();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>
